@@ -95,6 +95,10 @@ default-features = false
 optional = true
 version = "0.5"
 
+[dependencies.wasi]
+optional = true
+version = "0.14"
+
 [dependencies.real-tokio-native-tls]
 optional = true
 version = "0.3"

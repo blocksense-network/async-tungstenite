@@ -8,10 +8,133 @@ use tungstenite::Error;
 
 use super::WebSocketStream;
 
+use futures_core::Future;
 use futures_io::{AsyncRead, AsyncWrite};
 
 // Re-export the main types for convenience
 pub use super::{WebSocketReceiver, WebSocketSender};
+
+#[cfg(all(feature = "wstd-runtime", feature = "wstd", feature = "wasi"))]
+/// A TCP stream implementation for WASI using wstd.
+/// This wraps wstd's AsyncInputStream and AsyncOutputStream to provide
+/// AsyncRead and AsyncWrite traits for use with async-tungstenite.
+pub struct WasiTcpStream {
+    input: wstd::io::AsyncInputStream,
+    output: wstd::io::AsyncOutputStream,
+}
+
+#[cfg(all(feature = "wstd-runtime", feature = "wstd", feature = "wasi"))]
+impl WasiTcpStream {
+    /// Creates a new WasiTcpStream from WASI InputStream and OutputStream.
+    pub fn new(
+        input: wasi::io::streams::InputStream,
+        output: wasi::io::streams::OutputStream,
+    ) -> Self {
+        Self {
+            input: wstd::io::AsyncInputStream::new(input),
+            output: wstd::io::AsyncOutputStream::new(output),
+        }
+    }
+
+    /// Creates a WasiTcpStream by connecting to a remote address.
+    /// This is a convenience function that handles the WASI socket connection.
+    pub async fn connect(addr: &str) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        // Parse the address
+        let addr: std::net::SocketAddr = addr.parse()?;
+
+        // Create TCP socket
+        let socket = wasi::sockets::tcp_create_socket::create_tcp_socket(
+            wasi::sockets::network::IpAddressFamily::Ipv4,
+        )
+        .map_err(|e| format!("Failed to create TCP socket: {:?}", e))?;
+
+        // Get network
+        let network = unsafe { wasi::sockets::network::Network::from_handle(0) };
+
+        // Parse remote address
+        let remote_address = match addr {
+            std::net::SocketAddr::V4(addr) => {
+                let ip = addr.ip().octets();
+                let address = (ip[0], ip[1], ip[2], ip[3]);
+                let port = addr.port();
+                wasi::sockets::network::IpSocketAddress::Ipv4(
+                    wasi::sockets::network::Ipv4SocketAddress { port, address },
+                )
+            }
+            std::net::SocketAddr::V6(_) => {
+                return Err("IPv6 not yet supported".into());
+            }
+        };
+
+        // Start connection
+        socket
+            .start_connect(&network, remote_address)
+            .map_err(|e| format!("Failed to start connection: {:?}", e))?;
+
+        // Wait for connection to complete
+        let pollable = wstd::runtime::AsyncPollable::new(socket.subscribe());
+        pollable.wait_for().await;
+
+        // Finish connection and get streams
+        let (input, output) = socket
+            .finish_connect()
+            .map_err(|e| format!("Failed to finish connection: {:?}", e))?;
+
+        Ok(Self::new(input, output))
+    }
+}
+
+#[cfg(all(feature = "wstd-runtime", feature = "wstd", feature = "wasi"))]
+impl AsyncRead for WasiTcpStream {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut [u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        // Create a future for reading
+        let read_future = self.input.read(buf);
+
+        // Pin the future and poll it
+        let pinned_future = std::pin::pin!(read_future);
+        pinned_future.poll(cx)
+    }
+}
+
+#[cfg(all(feature = "wstd-runtime", feature = "wstd", feature = "wasi"))]
+impl AsyncWrite for WasiTcpStream {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        // Create a future for writing
+        let write_future = self.output.write(buf);
+
+        // Pin the future and poll it
+        let pinned_future = std::pin::pin!(write_future);
+        pinned_future.poll(cx)
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        // Create a future for flushing
+        let flush_future = self.output.flush();
+
+        // Pin the future and poll it
+        let pinned_future = std::pin::pin!(flush_future);
+        pinned_future.poll(cx)
+    }
+
+    fn poll_close(
+        self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        // For now, just return success since wstd doesn't have a shutdown method
+        std::task::Poll::Ready(Ok(()))
+    }
+}
 
 // Helper functions for domain and port extraction
 fn domain(request: &tungstenite::handshake::client::Request) -> Result<String, tungstenite::Error> {
