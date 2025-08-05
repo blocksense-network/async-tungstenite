@@ -92,6 +92,8 @@ pub mod async_tls;
 pub mod gio;
 #[cfg(feature = "tokio-runtime")]
 pub mod tokio;
+#[cfg(feature = "wstd-runtime")]
+pub mod wstd;
 
 pub mod bytes;
 pub use bytes::ByteReader;

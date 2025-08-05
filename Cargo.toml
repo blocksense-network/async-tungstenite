@@ -21,6 +21,7 @@ handshake = ["tungstenite/handshake"]
 async-std-runtime = ["async-std", "handshake"]
 tokio-runtime = ["tokio", "handshake"]
 gio-runtime = ["gio", "glib", "handshake"]
+wstd-runtime = ["handshake"]
 async-tls = ["real-async-tls", "handshake"]
 async-native-tls = ["async-std-runtime", "real-async-native-tls", "tungstenite/native-tls"]
 tokio-native-tls = ["tokio-runtime", "real-tokio-native-tls", "real-native-tls", "tungstenite/native-tls"]
@@ -89,6 +90,10 @@ optional = true
 version = "1.0"
 features = ["net"]
 default-features = false
+
+[dependencies.wstd]
+optional = true
+version = "0.5"
 
 [dependencies.real-tokio-native-tls]
 optional = true
